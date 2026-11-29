@@ -3,11 +3,15 @@ import { Session } from '../models/session.js';
 import { User } from '../models/user.js';
 
 export const authenticate = async (request, response, next) => {
-  const { accessToken } = request.cookies;
+  const { accessToken, sessionId } = request.cookies;
   if (!accessToken) {
     throw createHttpError(401, 'Missing access token');
   }
-  const session = await Session.findOne({ accessToken });
+
+  if (!sessionId) {
+    throw createHttpError(401, 'Missing session credentials');
+  }
+  const session = await Session.findOne({ accessToken, _id: sessionId });
 
   if (!session) {
     throw createHttpError(401, 'Session not found');
