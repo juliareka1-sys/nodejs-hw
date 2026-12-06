@@ -3,6 +3,11 @@ import { createSession, setSessionCookies } from '../services/auth.js';
 import bcrypt from 'bcrypt';
 import createHttpError from 'http-errors';
 import { Session } from '../models/session.js';
+import { sendEmail } from '../utils/sendMail.js';
+import jwt from 'jsonwebtoken';
+import handlebars from 'handlebars';
+import path from 'node:path';
+import fs from 'node:fs/promises';
 
 export const registerUser = async (request, response) => {
   const { email, password } = request.body;
@@ -85,4 +90,81 @@ export const logoutUser = async (request, response) => {
   response.clearCookie('accessToken');
   response.clearCookie('refreshToken');
   response.status(204).send();
+};
+
+export const requestResetEmail = async (request, response) => {
+  const { email } = request.body;
+
+  const userCheck = await User.findOne({ email });
+
+  if (!userCheck) {
+    response
+      .status(200)
+      .json({ message: 'Password reset email sent successfully' });
+  }
+
+  const resetToken = jwt.sign(
+    { sub: userCheck._id, email: email },
+    process.env.JWT_SECRET,
+    { expiresIn: '15m' },
+  );
+
+  const frontendLink = `${process.env.FRONTEND_DOMAIN}/reset-password?token=${resetToken}`;
+
+  const templatePath = path.resolve('src/templates/reset-password-email.html');
+  const templateSource = await fs.readFile(templatePath, 'utf-8');
+  const template = handlebars.compile(templateSource);
+
+  const html = template({
+    name: userCheck.username,
+    link: frontendLink,
+  });
+
+  try {
+    await sendEmail({
+      from: process.env.SMTP_FROM,
+      to: email,
+      subject: 'Reset email',
+      html,
+    });
+  } catch {
+    throw createHttpError(
+      500,
+      'Failed to send the email, please try again later.',
+    );
+  }
+
+  response
+    .status(200)
+    .json({ message: 'Password reset email sent successfully' });
+};
+
+export const resetPassword = async (request, response) => {
+  const { token, password } = request.body;
+
+  let payload;
+  try {
+    payload = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    throw createHttpError(401, 'Invalid or expired token');
+  }
+
+  const userCheck = await User.findOne({
+    _id: payload.sub,
+    email: payload.email,
+  });
+
+  if (!userCheck) {
+    throw createHttpError(404, 'User not found');
+  }
+  const hashNewPass = await bcrypt.hash(password, 10);
+
+  await User.findOneAndUpdate(
+    { _id: userCheck._id },
+    { password: hashNewPass },
+  );
+
+  await Session.deleteMany({ userId: userCheck._id });
+
+  response.status(200).json({ message: 'Password reset successfully' });
 };
