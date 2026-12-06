@@ -98,7 +98,7 @@ export const requestResetEmail = async (request, response) => {
   const userCheck = await User.findOne({ email });
 
   if (!userCheck) {
-    response
+    return response
       .status(200)
       .json({ message: 'Password reset email sent successfully' });
   }
